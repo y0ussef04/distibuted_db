@@ -14,8 +14,14 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:9001", "node address")
+	addr := flag.String("addr", "", "node address")
 	flag.Parse()
+
+	if *addr == "" {
+		fmt.Println("error: -addr is required")
+		printUsage()
+		os.Exit(1)
+	}
 
 	if flag.NArg() == 0 {
 		printUsage()
@@ -121,6 +127,12 @@ func require(args []string, n int) {
 }
 
 func printResponse(resp protocol.Response) {
+	if resp.Status != "" {
+		fmt.Println("status:", resp.Status)
+	}
+	if resp.RequestID != "" {
+		fmt.Println("request_id:", resp.RequestID)
+	}
 	if resp.Message != "" {
 		fmt.Println(resp.Message)
 	}

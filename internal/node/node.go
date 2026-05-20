@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,17 @@ const (
 	RoleMaster Role = "master"
 	RoleSlave  Role = "slave"
 )
+
+var promptMu sync.Mutex
+
+type forwardedInsertRequest struct {
+	Type      string    `json:"type"`
+	Operation string    `json:"operation"`
+	Database  string    `json:"database"`
+	Table     string    `json:"table"`
+	Data      store.Row `json:"data"`
+	RequestID string    `json:"requestId"`
+}
 
 type Config struct {
 	ID         int
@@ -159,9 +171,41 @@ func (n *Node) handleConn(conn net.Conn) {
 		return
 	}
 	var req protocol.Request
-	if err := json.Unmarshal([]byte(line), &req); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &raw); err != nil {
 		n.writeResp(conn, protocol.Response{OK: false, Message: "invalid JSON: " + err.Error()})
 		return
+	}
+	if t, ok := raw["type"]; ok {
+		var typ string
+		if err := json.Unmarshal(t, &typ); err == nil && typ == "WRITE_REQUEST" {
+			var fw forwardedInsertRequest
+			if err := json.Unmarshal([]byte(line), &fw); err != nil {
+				n.writeResp(conn, protocol.Response{OK: false, Message: "invalid forwarded request: " + err.Error()})
+				return
+			}
+			if strings.ToUpper(fw.Operation) != "INSERT" {
+				n.writeResp(conn, protocol.Response{OK: false, Message: "unsupported forwarded operation"})
+				return
+			}
+			req = protocol.Request{
+				Action:    protocol.ActionInsert,
+				DB:        fw.Database,
+				Table:     fw.Table,
+				Row:       fw.Data,
+				RequestID: fw.RequestID,
+			}
+		} else {
+			if err := json.Unmarshal([]byte(line), &req); err != nil {
+				n.writeResp(conn, protocol.Response{OK: false, Message: "invalid JSON: " + err.Error()})
+				return
+			}
+		}
+	} else {
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			n.writeResp(conn, protocol.Response{OK: false, Message: "invalid JSON: " + err.Error()})
+			return
+		}
 	}
 	n.logf("%s <- %s | action=%s replicate=%v db=%s table=%s",
 		n.localTag(), conn.RemoteAddr(), req.Action, req.Replicate, req.DB, req.Table)
@@ -190,6 +234,14 @@ func (n *Node) dispatch(req protocol.Request) protocol.Response {
 func (n *Node) execute(req protocol.Request) protocol.Response {
 	if req.Replicate {
 		return n.applyLocal(req)
+	}
+
+	if req.Action == protocol.ActionInsert && !n.isMaster() {
+		return n.forwardInsertToMaster(req)
+	}
+
+	if req.Action == protocol.ActionInsert && n.isMaster() {
+		return n.handleMasterInsert(req)
 	}
 
 	// Slaves: read-only. All writes + schema (create/drop) must be handled by the master.
@@ -308,6 +360,121 @@ func (n *Node) applyLocal(req protocol.Request) protocol.Response {
 
 func (n *Node) shouldReplicate(action string) bool {
 	return n.isMasterExclusive(action)
+}
+
+func (n *Node) handleMasterInsert(req protocol.Request) protocol.Response {
+	if req.RequestID == "" {
+		req.RequestID = generateRequestID()
+	}
+	log.Printf("%s Incoming INSERT request from slave: db=%s table=%s data=%v requestId=%s",
+		n.localTag(), req.DB, req.Table, req.Row, req.RequestID)
+	approved := askYesNo("Approve this INSERT? (y/n): ")
+	if !approved {
+		log.Printf("%s INSERT rejected requestId=%s", n.localTag(), req.RequestID)
+		return protocol.Response{
+			OK:        false,
+			Status:    "REJECTED",
+			Message:   "Insert rejected by master",
+			RequestID: req.RequestID,
+		}
+	}
+	key, err := n.store.Insert(req.DB, req.Table, req.Row)
+	if err != nil {
+		log.Printf("%s INSERT failed requestId=%s: %v", n.localTag(), req.RequestID, err)
+		return protocol.Response{
+			OK:        false,
+			Status:    "ERROR",
+			Message:   err.Error(),
+			RequestID: req.RequestID,
+		}
+	}
+	log.Printf("%s INSERT approved requestId=%s", n.localTag(), req.RequestID)
+	resp := protocol.Response{
+		OK:        true,
+		Status:    "OK",
+		Message:   "Insert approved and executed",
+		Key:       key,
+		RequestID: req.RequestID,
+	}
+	if n.shouldReplicate(req.Action) {
+		go n.replicateToPeers(req)
+	}
+	return resp
+}
+
+func (n *Node) forwardInsertToMaster(req protocol.Request) protocol.Response {
+	master := n.getMasterAddr()
+	if req.RequestID == "" {
+		req.RequestID = generateRequestID()
+	}
+	wrapper := forwardedInsertRequest{
+		Type:      "WRITE_REQUEST",
+		Operation: "INSERT",
+		Database:  req.DB,
+		Table:     req.Table,
+		Data:      req.Row,
+		RequestID: req.RequestID,
+	}
+	data, err := json.Marshal(wrapper)
+	if err != nil {
+		log.Printf("%s failed to marshal forwarded insert: %v", n.localTag(), err)
+		return protocol.Response{OK: false, Message: err.Error(), RequestID: req.RequestID, Status: "REJECTED"}
+	}
+	log.Printf("%s forwarding INSERT to master %s requestId=%s db=%s table=%s",
+		n.localTag(), master, req.RequestID, req.DB, req.Table)
+	conn, err := net.DialTimeout("tcp", master, 5*time.Second)
+	if err != nil {
+		msg := fmt.Sprintf("forward to master failed: %v", err)
+		log.Printf("%s %s", n.localTag(), msg)
+		return protocol.Response{OK: false, Message: msg, RequestID: req.RequestID, Status: "REJECTED"}
+	}
+	defer conn.Close()
+	if _, err := conn.Write(append(data, '\n')); err != nil {
+		msg := fmt.Sprintf("failed to send forwarded insert: %v", err)
+		log.Printf("%s %s", n.localTag(), msg)
+		return protocol.Response{OK: false, Message: msg, RequestID: req.RequestID, Status: "REJECTED"}
+	}
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		msg := fmt.Sprintf("failed to read master response: %v", err)
+		log.Printf("%s %s", n.localTag(), msg)
+		return protocol.Response{OK: false, Message: msg, RequestID: req.RequestID, Status: "REJECTED"}
+	}
+	var resp protocol.Response
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &resp); err != nil {
+		msg := fmt.Sprintf("invalid master response: %v", err)
+		log.Printf("%s %s", n.localTag(), msg)
+		return protocol.Response{OK: false, Message: msg, RequestID: req.RequestID, Status: "REJECTED"}
+	}
+	log.Printf("%s received master response requestId=%s status=%s", n.localTag(), req.RequestID, resp.Status)
+	return resp
+}
+
+func askYesNo(prompt string) bool {
+	promptMu.Lock()
+	defer promptMu.Unlock()
+	reader := bufio.NewReader(os.Stdin)
+	for {
+		fmt.Print(prompt)
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return false
+		}
+		text := strings.TrimSpace(strings.ToLower(line))
+		switch text {
+		case "y", "yes":
+			return true
+		case "n", "no":
+			return false
+		default:
+			fmt.Println("Please type y or n.")
+		}
+	}
+}
+
+func generateRequestID() string {
+	return fmt.Sprintf("%d", time.Now().UnixNano())
 }
 
 func (n *Node) replicateToPeers(req protocol.Request) {

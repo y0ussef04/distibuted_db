@@ -152,14 +152,16 @@ func queryHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Build response for frontend
 	out := map[string]interface{}{
-		"ok":        resp.OK,
-		"message":   resp.Message,
-		"key":       resp.Key,
-		"list":      resp.List,
-		"rows":      resp.Rows,
-		"role":      resp.Role,
-		"node_id":   resp.NodeID,
-		"node_name": resp.NodeName,
+		"ok":         resp.OK,
+		"status":     resp.Status,
+		"message":    resp.Message,
+		"request_id": resp.RequestID,
+		"key":        resp.Key,
+		"list":       resp.List,
+		"rows":       resp.Rows,
+		"role":       resp.Role,
+		"node_id":    resp.NodeID,
+		"node_name":  resp.NodeName,
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }
