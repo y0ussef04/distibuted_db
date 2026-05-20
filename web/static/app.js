@@ -75,6 +75,7 @@ let logs = [];
 
 // ----- DOM refs -----
 const nodeAddrInput = document.getElementById('node-addr');
+const masterAddrInput = document.getElementById('master-addr');
 const btnPing = document.getElementById('btn-ping');
 const pingResult = document.getElementById('ping-result');
 const queryTitle = document.getElementById('query-title');
@@ -223,6 +224,9 @@ async function executeQuery(e) {
     if (data.ok) {
       addLog('success', `← ${currentOp} OK: ${data.message || 'success'}`);
       renderResults(data);
+    } else if (shouldRetryInsertToMaster(data)) {
+      addLog('warning', `Slave insert blocked: retrying on master`);
+      await retryInsertToMaster(body);
     } else {
       addLog('error', `← ${currentOp} FAIL: ${data.message || 'error'}`);
       showResultsError(data.message || 'Operation failed');
@@ -230,6 +234,39 @@ async function executeQuery(e) {
   } catch (err) {
     addLog('error', `← ${currentOp} ERROR: ${err.message}`);
     showResultsError('Request failed: ' + err.message);
+  }
+}
+
+function shouldRetryInsertToMaster(data) {
+  return currentOp === 'insert' && data && data.ok === false && typeof data.message === 'string' && data.message.includes('slaves are read-only');
+}
+
+async function retryInsertToMaster(body) {
+  const masterAddr = masterAddrInput.value.trim();
+  if (!masterAddr) {
+    addLog('error', 'Master address is required to retry insert.');
+    showResultsError('Master address is required to retry insert.');
+    return;
+  }
+  body.addr = masterAddr;
+  addLog('info', `Retrying insert on master ${masterAddr}`);
+  try {
+    const res = await fetch(API_BASE + '/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (data.ok) {
+      addLog('success', `Master accepted insert request.`);
+      renderResults(data);
+    } else {
+      addLog('error', `Master rejected insert: ${data.message || 'error'}`);
+      showResultsError('Master rejected request: ' + (data.message || 'error'));
+    }
+  } catch (err) {
+    addLog('error', 'Master request failed: ' + err.message);
+    showResultsError('Master request failed: ' + err.message);
   }
 }
 

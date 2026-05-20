@@ -19,6 +19,13 @@
           <label for="node-addr">Node Address</label>
           <input id="node-addr" type="text" placeholder="127.0.0.1:9001" value="127.0.0.1:9001">
         </div>
+        <div class="input-group">
+          <label for="master-addr">Master Address</label>
+          <input id="master-addr" type="text" placeholder="127.0.0.1:9001" value="127.0.0.1:9001">
+          <small style="color:var(--text-muted);font-size:11px;display:block;margin-top:4px;">
+            If the node is a slave, insert requests will be retried automatically on this master address.
+          </small>
+        </div>
         <button id="btn-ping" class="btn btn-accent">Ping Node</button>
         <div id="ping-result" class="status-badge">—</div>
       </section>

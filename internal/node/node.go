@@ -25,9 +25,9 @@ const (
 
 type Config struct {
 	ID         int
-	Name       string // display name in logs (e.g. student name); default node-N
-	Addr       string // address other nodes use to reach this node (LAN IP:port)
-	ListenAddr string // bind address (often 0.0.0.0:port); empty = use Addr
+	Name       string   // display name in logs (e.g. student name); default node-N
+	Addr       string   // address other nodes use to reach this node (LAN IP:port)
+	ListenAddr string   // bind address (often 0.0.0.0:port); empty = use Addr
 	Peers      []string // other node addresses
 	ClusterIDs []int    // all node IDs in the cluster (for failover)
 	Role       Role
@@ -192,11 +192,22 @@ func (n *Node) execute(req protocol.Request) protocol.Response {
 		return n.applyLocal(req)
 	}
 
-	// Slaves: read-only. All writes + schema (create/drop) are master-exclusive on ANY slave.
+	// Slaves: read-only. All writes + schema (create/drop) must be handled by the master.
 	if !n.isMaster() && n.isMasterExclusive(req.Action) {
-		msg := fmt.Sprintf("%s rejected — slaves are read-only; use master address for writes/create/drop", req.Action)
-		log.Printf("%s %s (slave %s)", n.localTag(), msg, n.cfg.Addr)
-		return protocol.Response{OK: false, Message: msg}
+		master := n.getMasterAddr()
+		log.Printf("%s forwarding %s to master %s", n.localTag(), req.Action, master)
+		if master == n.cfg.Addr {
+			msg := fmt.Sprintf("%s rejected — current master address is local but this node is not master", req.Action)
+			log.Printf("%s %s", n.localTag(), msg)
+			return protocol.Response{OK: false, Message: msg}
+		}
+		resp, err := Call(master, req)
+		if err != nil {
+			msg := fmt.Sprintf("forward to master failed: %v", err)
+			log.Printf("%s %s", n.localTag(), msg)
+			return protocol.Response{OK: false, Message: msg}
+		}
+		return resp
 	}
 
 	resp := n.applyLocal(req)
