@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DistDB Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <h1 class="logo">⚡ DistDB</h1>
+
+      <!-- Connection -->
+      <section class="sidebar-section">
+        <h2>Connection</h2>
+        <div class="input-group">
+          <label for="node-addr">Node Address</label>
+          <input id="node-addr" type="text" placeholder="127.0.0.1:9001" value="127.0.0.1:9001">
+        </div>
+        <button id="btn-ping" class="btn btn-accent">Ping Node</button>
+        <div id="ping-result" class="status-badge">—</div>
+      </section>
+
+      <!-- Operations -->
+      <section class="sidebar-section">
+        <h2>Operations</h2>
+        <button class="btn btn-op" data-op="create_db">Create Database</button>
+        <button class="btn btn-op" data-op="create_table">Create Table</button>
+        <button class="btn btn-op" data-op="insert">Insert Record</button>
+        <button class="btn btn-op" data-op="select">Select Records</button>
+        <button class="btn btn-op" data-op="update">Update Record</button>
+        <button class="btn btn-op" data-op="delete">Delete Record</button>
+        <button class="btn btn-op" data-op="list_dbs">List Databases</button>
+        <button class="btn btn-op" data-op="list_tables">List Tables</button>
+        <button class="btn btn-op" data-op="search">Search Records</button>
+      </section>
+
+      <!-- Cluster Nodes -->
+      <section class="sidebar-section">
+        <h2>Cluster Nodes</h2>
+        <button id="btn-check-nodes" class="btn btn-accent">Check All Nodes</button>
+        <div id="nodes-list"></div>
+      </section>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="content">
+      <!-- Query Form -->
+      <section class="panel" id="query-panel">
+        <h2 id="query-title">Select Records</h2>
+        <form id="query-form">
+          <div id="form-fields"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Execute</button>
+            <button type="button" id="btn-clear" class="btn btn-secondary">Clear</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Results -->
+      <section class="panel" id="results-panel">
+        <h2>Results</h2>
+        <div id="results-message" class="result-msg"></div>
+        <div id="results-table-wrap">
+          <table id="results-table">
+            <thead id="results-head"></thead>
+            <tbody id="results-body"></tbody>
+          </table>
+        </div>
+        <div id="results-list"></div>
+        <div id="results-raw"></div>
+      </section>
+
+      <!-- Logs -->
+      <section class="panel" id="logs-panel">
+        <h2>Operation Logs</h2>
+        <button id="btn-refresh-logs" class="btn btn-secondary">Refresh Logs</button>
+        <button id="btn-clear-logs" class="btn btn-secondary">Clear Logs</button>
+        <div id="logs-area" class="logs-box"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
